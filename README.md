@@ -63,7 +63,7 @@ This tool is designed to help students, researchers, and security professionals 
 - **Digital Signatures** (`RSA`, `ECDSA`, `EdDSA`)
 - **HMAC** (Message Authentication Code using SHA-256 / SHA-512)
 - **Password-based Encryption** (`PBKDF2`, `Scrypt`, `Argon2`)
-- **Key Exchange Protocol** (DH / ECDH scaffolds)
+- **Key Exchange Protocol** (`ECDH`, RFC 3526 2048-bit `DH`)
 
 ### 🔍 Analysis Tools
 - **Frequency Analysis** with visualization
@@ -80,18 +80,21 @@ This tool is designed to help students, researchers, and security professionals 
 - **Kasiski Examination** for repeated sequences
 - **Statistical Cipher Identification**
 - **Markov Chain Analysis**
-- **Dictionary Attack, Side-channel Simulation & Differential Cryptanalysis** (scaffolds)
+- **Dictionary Attack** (weak SHA-256 Fernet demo vs randomized RSA-OAEP)
+- **Side-channel Simulation** (early-exit vs constant-time comparison & RSA exponentiation timing)
+- **Differential Cryptanalysis** (educational 4-bit S-box DDT & subkey recovery)
 
 ### 🕵️ Steganography
-- **Image Steganography** (LSB method)
-- **Text Steganography** (whitespace encoding)
-- Audio and file format steganography (scaffolds)
+- **Image Steganography** (LSB method on RGB images)
+- **Audio Steganography** (LSB method on 8-bit/16-bit PCM `.wav` files)
+- **Text Steganography** (zero-width Unicode encoding)
+- **File Format Steganography** (length-prefixed EOF trailer framing)
 
 ### 🛡️ Advanced Features
 - **Hash Functions** (MD5, SHA-1, SHA-224, SHA-256, SHA-384, SHA-512)
 - **Key Generation** utilities
 - **Secure Key Storage** in memory
-- **Quantum-resistant** algorithm scaffolds (NTRU, XMSS, McEliece, Kyber)
+- **Quantum-resistant (Educational)** implementations: LWE lattice encryption, Lamport SHA-256 one-time signatures, `[7,4,3]` Hamming McEliece encryption, and Kyber-style LWE KEM
 - **Timing Attack** measurement helper
 
 ---
