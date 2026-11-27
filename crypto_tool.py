@@ -87,6 +87,10 @@ import random
 import base64
 import hashlib
 import os
+import json
+import struct
+import time
+import wave
 from collections import Counter
 import math
 import binascii
@@ -102,6 +106,7 @@ import secrets
 import hmac as py_hmac
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa, ec, utils, ed25519
 from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
@@ -124,6 +129,12 @@ class IntermediateCryptoTool:
         self.ecc_private_key = None
         self.ecc_public_key = None
         self.eddsa_private_key = None
+        self.lwe_keys = None
+        self.lwe_ciphertext = None
+        self.lamport_keys = None
+        self.lamport_signature = None
+        self.mceliece_keys = None
+        self.mceliece_ciphertext = None
 
     #  CLASSIC CIPHERS 
     # Caesar cipher encryption with extended character set
@@ -915,10 +926,41 @@ class IntermediateCryptoTool:
             print(f"Image steganography ({mode}) not supported.")
             return None
 
-    # Audio steganography (not implemented)
-    def audio_steganography(self, audio_path, message, mode='hide'):
-        print(f"Audio steganography ({mode}) not yet implemented.")
-        return None
+    # Audio steganography using LSB on uncompressed PCM WAV files
+    def audio_steganography(self, audio_path, message='', mode='hide'):
+        if mode == 'hide':
+            with wave.open(audio_path, 'rb') as wav_in:
+                params = wav_in.getparams()
+                if params.sampwidth not in (1, 2):
+                    raise ValueError("Only 8-bit and 16-bit uncompressed PCM WAV files are supported.")
+                frames = bytearray(wav_in.readframes(params.nframes))
+            bits = self._encode_bits_utf8(message)
+            step = params.sampwidth
+            if len(bits) > len(frames) // step:
+                raise ValueError("Message too large for this WAV file.")
+            for i, bit in enumerate(bits):
+                pos = i * step
+                frames[pos] = (frames[pos] & ~1) | int(bit)
+            out_path = audio_path + ".steg.wav"
+            with wave.open(out_path, 'wb') as wav_out:
+                wav_out.setparams(params)
+                wav_out.writeframes(bytes(frames))
+            print(f"Message hidden in {out_path}")
+            return out_path
+        elif mode == 'extract':
+            with wave.open(audio_path, 'rb') as wav_in:
+                params = wav_in.getparams()
+                if params.sampwidth not in (1, 2):
+                    raise ValueError("Only 8-bit and 16-bit uncompressed PCM WAV files are supported.")
+                frames = wav_in.readframes(params.nframes)
+            step = params.sampwidth
+            bits = ''.join(str(frames[i] & 1) for i in range(0, len(frames), step))
+            msg = self._decode_bits_utf8(bits)
+            print(f"Extracted message: {msg}")
+            return msg
+        else:
+            print(f"Audio steganography ({mode}) not supported.")
+            return None
 
     # Text steganography using zero-width Unicode characters (hide/extract message in text)
     def text_steganography(self, text, message='', mode='hide'):
@@ -947,10 +989,41 @@ class IntermediateCryptoTool:
             print(f"Text steganography ({mode}) not supported.")
             return None
 
-    # File format steganography (not implemented)
-    def file_format_steganography(self, file_path, message, mode='hide'):
-        print(f"File format steganography ({mode}) not yet implemented.")
-        return None
+    # File format steganography using length-prefixed EOF trailer framing
+    def file_format_steganography(self, file_path, message='', mode='hide'):
+        start_magic = b'\x89ADVSTEG\x00'
+        end_magic = b'\x89ENDSTEG'
+        if mode == 'hide':
+            with open(file_path, 'rb') as f:
+                raw = f.read()
+            payload = message.encode('utf-8')
+            trailer = start_magic + struct.pack('>I', len(payload)) + payload + end_magic
+            root, ext = os.path.splitext(file_path)
+            out_path = f"{root}.steg{ext}"
+            with open(out_path, 'wb') as f:
+                f.write(raw + trailer)
+            print(f"Message hidden in {out_path}")
+            return out_path
+        elif mode == 'extract':
+            with open(file_path, 'rb') as f:
+                raw = f.read()
+            idx = raw.rfind(start_magic)
+            if idx == -1 or len(raw) < idx + len(start_magic) + 4 + len(end_magic):
+                print("No hidden steganography payload found.")
+                return None
+            length_start = idx + len(start_magic)
+            payload_len = struct.unpack('>I', raw[length_start:length_start + 4])[0]
+            payload_start = length_start + 4
+            payload_end = payload_start + payload_len
+            if raw[payload_end:payload_end + len(end_magic)] != end_magic:
+                print("Corrupted or invalid steganography trailer.")
+                return None
+            msg = raw[payload_start:payload_end].decode('utf-8', errors='replace')
+            print(f"Extracted message: {msg}")
+            return msg
+        else:
+            print(f"File format steganography ({mode}) not supported.")
+            return None
 
     #  ADVANCED ANALYSIS TOOLS 
     # Entropy analysis for randomness testing (Shannon entropy)
@@ -999,25 +1072,203 @@ class IntermediateCryptoTool:
 
     #  QUANTUM-RESISTANT CRYPTOGRAPHY 
 
-    # Lattice-based cryptography (NTRU, scaffold)
-    def lattice_based_crypto(self, operation='keygen'):
-        print(f"Lattice-based crypto ({operation}) not yet implemented (NTRU scaffold).")
-        return None
+    def _lwe_keygen(self, q=3329, n=8, m=16):
+        mat_a = [[secrets.randbelow(q) for _ in range(n)] for _ in range(m)]
+        secret_s = [secrets.choice((-1, 0, 1)) for _ in range(n)]
+        error_e = [secrets.choice((-1, 0, 1)) for _ in range(m)]
+        vec_b = [(sum(mat_a[i][j] * secret_s[j] for j in range(n)) + error_e[i]) % q for i in range(m)]
+        return {"q": q, "n": n, "m": m, "A": mat_a, "b": vec_b, "s": secret_s}
 
-    # Hash-based signature (XMSS, scaffold)
-    def hash_based_signature(self, operation='sign'):
-        print(f"Hash-based signature ({operation}) not yet implemented (XMSS scaffold).")
-        return None
+    def _lwe_encrypt_bits(self, bits, pub_a, pub_b, q=3329):
+        m = len(pub_a)
+        n = len(pub_a[0])
+        ct_pairs = []
+        for bit in bits:
+            r = [secrets.randbelow(2) for _ in range(m)]
+            u = [sum(r[i] * pub_a[i][j] for i in range(m)) % q for j in range(n)]
+            v = (sum(r[i] * pub_b[i] for i in range(m)) + (1 if bit == '1' else 0) * (q // 2)) % q
+            ct_pairs.append([u, v])
+        return ct_pairs
 
-    # Code-based cryptography (McEliece, scaffold)
-    def code_based_crypto(self, operation='keygen'):
-        print(f"Code-based crypto ({operation}) not yet implemented (McEliece scaffold).")
-        return None
+    def _lwe_decrypt_bits(self, ct_pairs, secret_s, q=3329):
+        n = len(secret_s)
+        low, high = q // 4, (3 * q) // 4
+        bits = []
+        for u, v in ct_pairs:
+            d = (v - sum(u[j] * secret_s[j] for j in range(n))) % q
+            bits.append('1' if low <= d < high else '0')
+        return ''.join(bits)
 
-    # Post-quantum key exchange (Kyber, scaffold)
+    # Lattice-based cryptography (educational LWE cryptosystem)
+    def lattice_based_crypto(self, operation='keygen', data=None):
+        if operation == 'keygen':
+            self.lwe_keys = self._lwe_keygen()
+            print(f"LWE keypair generated (q={self.lwe_keys['q']}, n={self.lwe_keys['n']}, m={self.lwe_keys['m']}).")
+            print(f"Public vector b: {self.lwe_keys['b']}")
+            return self.lwe_keys
+        elif operation == 'encrypt':
+            if not self.lwe_keys:
+                self.lattice_based_crypto('keygen')
+            plaintext = data if data is not None else "Hello PQ"
+            bits = self._encode_bits_utf8(plaintext)
+            ct = self._lwe_encrypt_bits(bits, self.lwe_keys["A"], self.lwe_keys["b"], self.lwe_keys["q"])
+            self.lwe_ciphertext = json.dumps({"ct": ct})
+            print(f"LWE encrypted {len(bits)} bits ({len(plaintext.encode('utf-8'))} bytes).")
+            return self.lwe_ciphertext
+        elif operation == 'decrypt':
+            if not self.lwe_keys:
+                print("No LWE keypair available. Run keygen first.")
+                return None
+            payload = data if data is not None else self.lwe_ciphertext
+            if not payload:
+                print("No LWE ciphertext available to decrypt.")
+                return None
+            parsed = json.loads(payload) if isinstance(payload, str) else payload
+            bits = self._lwe_decrypt_bits(parsed["ct"], self.lwe_keys["s"], self.lwe_keys["q"])
+            plaintext = self._decode_bits_utf8(bits)
+            print(f"LWE decrypted: {plaintext}")
+            return plaintext
+        else:
+            print(f"Lattice-based crypto ({operation}) not supported.")
+            return None
+
+    # Hash-based signature (Lamport One-Time Signature using SHA-256)
+    def hash_based_signature(self, operation='sign', message=None, signature=None):
+        def _sha256_bits(msg_bytes):
+            return ''.join(format(b, '08b') for b in hashlib.sha256(msg_bytes).digest())
+
+        if operation == 'sign':
+            if not self.lamport_keys or self.lamport_keys["used"]:
+                sk = [(secrets.token_bytes(32), secrets.token_bytes(32)) for _ in range(256)]
+                pk = [(hashlib.sha256(a).digest(), hashlib.sha256(b).digest()) for a, b in sk]
+                self.lamport_keys = {"sk": sk, "pk": pk, "used": False}
+            msg = message if message is not None else "Hello Lamport"
+            bits = _sha256_bits(msg.encode('utf-8'))
+            sig = [self.lamport_keys["sk"][i][int(bit)].hex() for i, bit in enumerate(bits)]
+            self.lamport_keys["used"] = True
+            self.lamport_signature = {"message": msg, "sig": sig}
+            print(f"Lamport OTS generated (256 x 32-byte blocks). First block: {sig[0][:24]}...")
+            return self.lamport_signature
+        elif operation == 'verify':
+            if not self.lamport_keys:
+                print("No Lamport public key available. Sign a message first.")
+                return False
+            target_msg = message if message is not None else (self.lamport_signature["message"] if self.lamport_signature else None)
+            sig_list = signature if signature is not None else (self.lamport_signature["sig"] if self.lamport_signature else None)
+            if target_msg is None or not sig_list or len(sig_list) != 256:
+                print("Lamport signature verified: False (missing or malformed signature)")
+                return False
+            bits = _sha256_bits(target_msg.encode('utf-8'))
+            pk = self.lamport_keys["pk"]
+            try:
+                valid = all(
+                    hashlib.sha256(bytes.fromhex(sig_list[i])).digest() == pk[i][int(bit)]
+                    for i, bit in enumerate(bits)
+                )
+            except ValueError:
+                valid = False
+            print(f"Lamport signature verified: {valid}")
+            return valid
+        else:
+            print(f"Hash-based signature ({operation}) not supported.")
+            return None
+
+    # Code-based cryptography (educational McEliece using [7,4,3] Hamming code)
+    def code_based_crypto(self, operation='keygen', data=None):
+        g_mat = [
+            [1, 0, 0, 0, 1, 1, 0],
+            [0, 1, 0, 0, 1, 0, 1],
+            [0, 0, 1, 0, 0, 1, 1],
+            [0, 0, 0, 1, 1, 1, 1],
+        ]
+        h_mat = [
+            [1, 1, 0, 1, 1, 0, 0],
+            [1, 0, 1, 1, 0, 1, 0],
+            [0, 1, 1, 1, 0, 0, 1],
+        ]
+        if operation == 'keygen':
+            s_mat = [[1 if i == j else 0 for j in range(4)] for i in range(4)]
+            s_inv = [[1 if i == j else 0 for j in range(4)] for i in range(4)]
+            for _ in range(12):
+                i, j = secrets.randbelow(4), secrets.randbelow(4)
+                if i != j:
+                    s_mat[i] = [s_mat[i][c] ^ s_mat[j][c] for c in range(4)]
+                    for r in range(4):
+                        s_inv[r][j] ^= s_inv[r][i]
+            perm = list(range(7))
+            for i in range(6, 0, -1):
+                j = secrets.randbelow(i + 1)
+                perm[i], perm[j] = perm[j], perm[i]
+            inv_perm = [0] * 7
+            for idx, p_idx in enumerate(perm):
+                inv_perm[p_idx] = idx
+            s_g = [[sum(s_mat[r][k] * g_mat[k][c] for k in range(4)) % 2 for c in range(7)] for r in range(4)]
+            g_pub = [[row[perm[c]] for c in range(7)] for row in s_g]
+            self.mceliece_keys = {"g_pub": g_pub, "s_inv": s_inv, "inv_perm": inv_perm, "h_mat": h_mat}
+            print("McEliece [7,4,3] Hamming keypair generated.")
+            return self.mceliece_keys
+        elif operation == 'encrypt':
+            if not self.mceliece_keys:
+                self.code_based_crypto('keygen')
+            plaintext = data if data is not None else "Hello McEliece"
+            g_pub = self.mceliece_keys["g_pub"]
+            blocks = []
+            for byte in plaintext.encode('utf-8'):
+                for nibble in ((byte >> 4) & 0xF, byte & 0xF):
+                    m_vec = [(nibble >> (3 - bit)) & 1 for bit in range(4)]
+                    codeword = [sum(m_vec[r] * g_pub[r][c] for r in range(4)) % 2 for c in range(7)]
+                    err_pos = secrets.randbelow(7)
+                    codeword[err_pos] ^= 1
+                    blocks.append(codeword)
+            self.mceliece_ciphertext = json.dumps({"blocks": blocks})
+            print(f"McEliece encrypted {len(blocks)} code blocks.")
+            return self.mceliece_ciphertext
+        elif operation == 'decrypt':
+            if not self.mceliece_keys:
+                print("No McEliece keypair available. Run keygen first.")
+                return None
+            payload = data if data is not None else self.mceliece_ciphertext
+            if not payload:
+                print("No McEliece ciphertext available to decrypt.")
+                return None
+            parsed = json.loads(payload) if isinstance(payload, str) else payload
+            s_inv = self.mceliece_keys["s_inv"]
+            inv_perm = self.mceliece_keys["inv_perm"]
+            syn_map = {tuple(h_mat[r][c] for r in range(3)): c for c in range(7)}
+            nibbles = []
+            for block in parsed["blocks"]:
+                unperm = [block[inv_perm[k]] for k in range(7)]
+                syn = tuple(sum(h_mat[r][k] * unperm[k] for k in range(7)) % 2 for r in range(3))
+                if syn in syn_map:
+                    unperm[syn_map[syn]] ^= 1
+                msg_bits = [sum(unperm[r] * s_inv[r][c] for r in range(4)) % 2 for c in range(4)]
+                nibbles.append((msg_bits[0] << 3) | (msg_bits[1] << 2) | (msg_bits[2] << 1) | msg_bits[3])
+            raw = bytes((nibbles[i] << 4) | nibbles[i + 1] for i in range(0, len(nibbles) - 1, 2))
+            plaintext = raw.decode('utf-8', errors='replace')
+            print(f"McEliece decrypted: {plaintext}")
+            return plaintext
+        else:
+            print(f"Code-based crypto ({operation}) not supported.")
+            return None
+
+    # Post-quantum key exchange (educational LWE / Kyber-style KEM)
     def post_quantum_key_exchange(self, protocol='kyber'):
-        print(f"Post-quantum key exchange ({protocol}) not yet implemented (Kyber scaffold).")
-        return None
+        if protocol != 'kyber':
+            print(f"Post-quantum key exchange ({protocol}) not supported. Try 'kyber'.")
+            return None
+        alice = self._lwe_keygen()
+        bob_secret_bytes = secrets.token_bytes(32)
+        bob_bits = ''.join(format(b, '08b') for b in bob_secret_bytes)
+        ct = self._lwe_encrypt_bits(bob_bits, alice["A"], alice["b"], alice["q"])
+        alice_bits = self._lwe_decrypt_bits(ct, alice["s"], alice["q"])
+        alice_secret_bytes = bytes(int(alice_bits[i:i + 8], 2) for i in range(0, 256, 8))
+        bob_key = hashlib.sha256(bob_secret_bytes).hexdigest()
+        alice_key = hashlib.sha256(alice_secret_bytes).hexdigest()
+        print(f"Kyber-style LWE KEM completed.")
+        print(f"Bob shared key:   {bob_key}")
+        print(f"Alice shared key: {alice_key}")
+        print(f"Keys match:       {bob_key == alice_key}")
+        return {"alice_key": alice_key, "bob_key": bob_key, "match": bob_key == alice_key}
 
     #  SECURITY CONSIDERATIONS 
     # Constant-time comparison for sensitive data (prevents timing attacks)
@@ -1057,32 +1308,187 @@ class IntermediateCryptoTool:
 
     # Simulate timing attack by measuring function execution time
     def timing_attack_simulation(self, func, *args, **kwargs):
-        import time
         start = time.perf_counter()
         result = func(*args, **kwargs)
         end = time.perf_counter()
         print(f"Execution time: {(end-start)*1e6:.2f} us")
         return result
 
-    # Differential cryptanalysis scaffold
+    # Differential cryptanalysis (educational 4-bit S-box DDT & subkey recovery demo)
     def differential_cryptanalysis(self, cipher_type='aes'):
-        print(f"Differential cryptanalysis for {cipher_type} not yet implemented (scaffold).")
-        return None
+        sbox = [0xE, 0x4, 0xD, 0x1, 0x2, 0xF, 0xB, 0x8, 0x3, 0xA, 0x6, 0xC, 0x5, 0x9, 0x0, 0x7]
+        inv_sbox = [0] * 16
+        for idx, val in enumerate(sbox):
+            inv_sbox[val] = idx
 
-    # Dictionary attack scaffold (modern encryption)
-    def dictionary_attack(self, ciphertext, attack_type='fernet'):
-        print(f"Dictionary attack for {attack_type} not yet implemented (scaffold).")
-        return None
+        ddt = [[0] * 16 for _ in range(16)]
+        for dx in range(16):
+            for x in range(16):
+                dy = sbox[x] ^ sbox[x ^ dx]
+                ddt[dx][dy] += 1
 
-    # Side-channel simulation scaffold
+        ranked = sorted(
+            ((ddt[dx][dy], dx, dy) for dx in range(1, 16) for dy in range(1, 16)),
+            reverse=True
+        )
+        best_count, best_dx, best_dy = ranked[0]
+        k0, k1 = secrets.randbelow(16), secrets.randbelow(16)
+
+        scores = Counter()
+        for count, dx, dy in ranked[:3]:
+            for p in range(16):
+                c1 = sbox[p ^ k0] ^ k1
+                c2 = sbox[(p ^ dx) ^ k0] ^ k1
+                if (c1 ^ c2) == dy:
+                    for cand_k in range(16):
+                        if (inv_sbox[c1 ^ cand_k] ^ inv_sbox[c2 ^ cand_k]) == dx:
+                            scores[cand_k] += 1
+
+        recovered_k1 = scores.most_common(1)[0][0]
+        print(f"Differential Cryptanalysis Demo ({cipher_type.upper()} wide-trail contrast):")
+        print(f"Best 4-bit S-box differential: dx=0x{best_dx:X} -> dy=0x{best_dy:X} (prob {best_count}/16 = {best_count/16:.2f})")
+        print(f"Actual subkey: 0x{k1:X} | Recovered subkey: 0x{recovered_k1:X} (match: {recovered_k1 == k1})")
+        print("Note: Real AES uses an 8-bit S-box (max prob 4/256) across 10-14 rounds to defeat differential trails.")
+        return {"best_dx": best_dx, "best_dy": best_dy, "prob": best_count / 16, "actual_k1": k1, "recovered_k1": recovered_k1}
+
+    # Dictionary attack demonstration (weak key checks on Fernet vs randomized RSA-OAEP)
+    def dictionary_attack(self, ciphertext, attack_type='fernet', candidates=None):
+        default_words = [
+            "password", "123456", "admin", "secret", "letmein", "qwerty",
+            "welcome", "test", "crypto", "pass123", "abc123", "monkey"
+        ]
+        wordlist = list(candidates) if candidates else default_words
+        if attack_type == 'fernet':
+            token_bytes = ciphertext.encode('utf-8')
+            for word in wordlist:
+                derived_key = base64.urlsafe_b64encode(hashlib.sha256(word.encode('utf-8')).digest())
+                for candidate_key in (derived_key, word.encode('utf-8')):
+                    try:
+                        plaintext = Fernet(candidate_key).decrypt(token_bytes).decode('utf-8')
+                        print(f"Match found! Weak password/key: '{word}' -> Plaintext: {plaintext}")
+                        return {"matched": word, "plaintext": plaintext}
+                    except Exception:
+                        continue
+            print("No match in sample dictionary (random 256-bit Fernet keys and salted KDFs resist dictionary checks).")
+            return None
+        elif attack_type == 'rsa':
+            key = self.rsa_key if self.rsa_key else RSA.generate(2048)
+            cipher = PKCS1_OAEP.new(key.publickey())
+            sample1 = cipher.encrypt(b"password").hex()[:32]
+            sample2 = cipher.encrypt(b"password").hex()[:32]
+            print("RSA-OAEP resists dictionary attacks via randomized padding and 2048-bit prime factoring hardness.")
+            print(f"Same plaintext 'password' encrypted twice produces different ciphertexts:")
+            print(f"  Ciphertext 1: {sample1}...")
+            print(f"  Ciphertext 2: {sample2}...")
+            return {"oaep_randomized": sample1 != sample2}
+        else:
+            print(f"Dictionary attack type ({attack_type}) not supported. Use 'fernet' or 'rsa'.")
+            return None
+
+    # Side-channel simulation (timing leakage vs constant-time comparison / RSA blinding)
     def side_channel_simulation(self, cipher_type='aes'):
-        print(f"Side-channel simulation for {cipher_type} not yet implemented (scaffold).")
-        return None
+        iterations = 3000
+        if cipher_type == 'aes':
+            secret_tag = "a" * 32
+            early_mismatch = "b" + "a" * 31
+            late_mismatch = "a" * 31 + "b"
 
-    # Key exchange protocol scaffold (DH/ECDH)
+            def naive_equal(a, b):
+                if len(a) != len(b):
+                    return False
+                for x, y in zip(a, b):
+                    if x != y:
+                        return False
+                return True
+
+            def bench(fn, left, right):
+                t0 = time.perf_counter_ns()
+                for _ in range(iterations):
+                    fn(left, right)
+                return (time.perf_counter_ns() - t0) / (iterations * 1000.0)
+
+            naive_early = bench(naive_equal, secret_tag, early_mismatch)
+            naive_late = bench(naive_equal, secret_tag, late_mismatch)
+            ct_early = bench(self.constant_time_compare, secret_tag, early_mismatch)
+            ct_late = bench(self.constant_time_compare, secret_tag, late_mismatch)
+            print("Side-Channel Timing Simulation (MAC/Tag Comparison, avg us/call):")
+            print(f"  Naive early-exit  (0-byte match vs 31-byte match): {naive_early:.3f} us vs {naive_late:.3f} us")
+            print(f"  Constant-time     (0-byte match vs 31-byte match): {ct_early:.3f} us vs {ct_late:.3f} us")
+            return {"naive_early_us": naive_early, "naive_late_us": naive_late, "const_early_us": ct_early, "const_late_us": ct_late}
+        elif cipher_type == 'rsa':
+            modulus = (1 << 255) - 19
+            base = 123456789
+            low_hw_exp = (1 << 16) + 1
+            high_hw_exp = (1 << 17) - 1
+
+            def square_and_multiply_ops(exp):
+                bits = bin(exp)[2:]
+                squares = len(bits) - 1
+                multiplies = bits[1:].count('1')
+                return squares, multiplies
+
+            sq_low, mul_low = square_and_multiply_ops(low_hw_exp)
+            sq_high, mul_high = square_and_multiply_ops(high_hw_exp)
+            t0 = time.perf_counter_ns()
+            for _ in range(500):
+                pow(base, low_hw_exp, modulus)
+            t_low = (time.perf_counter_ns() - t0) / 500_000.0
+            t0 = time.perf_counter_ns()
+            for _ in range(500):
+                pow(base, high_hw_exp, modulus)
+            t_high = (time.perf_counter_ns() - t0) / 500_000.0
+            print("Side-Channel Timing Simulation (RSA Square-and-Multiply Exponent Leakage):")
+            print(f"  Low Hamming weight  exp (0x{low_hw_exp:x}): {sq_low} squares, {mul_low} multiplies ({t_low:.3f} us)")
+            print(f"  High Hamming weight exp (0x{high_hw_exp:x}): {sq_high} squares, {mul_high} multiplies ({t_high:.3f} us)")
+            print("  Defense: RSA blinding and Montgomery ladder equalize exponentiation operations.")
+            return {"low_mul": mul_low, "high_mul": mul_high, "t_low_us": t_low, "t_high_us": t_high}
+        else:
+            print(f"Side-channel simulation for {cipher_type} not supported. Use 'aes' or 'rsa'.")
+            return None
+
+    # Key exchange protocol (ECDH / RFC 3526 2048-bit DH)
     def key_exchange(self, protocol='ecdh'):
-        print(f"Key exchange protocol ({protocol}) not yet implemented (scaffold).")
-        return None
+        if protocol == 'ecdh':
+            alice_priv = ec.generate_private_key(ec.SECP256R1(), default_backend())
+            bob_priv = ec.generate_private_key(ec.SECP256R1(), default_backend())
+            alice_secret = alice_priv.exchange(ec.ECDH(), bob_priv.public_key())
+            bob_secret = bob_priv.exchange(ec.ECDH(), alice_priv.public_key())
+        elif protocol == 'dh':
+            # RFC 3526 2048-bit MODP Group 14 prime
+            rfc3526_p_hex = (
+                "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1"
+                "29024E088A67CC74020BBEA63B139B22514A08798E3404DD"
+                "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245"
+                "E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED"
+                "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3D"
+                "C2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F"
+                "83655D23DCA3AD961C62F356208552BB9ED529077096966D"
+                "670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B"
+                "E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9"
+                "DE2BCBF6955817183995497CEA956AE515D2261898FA0510"
+                "15728E5A8AACAA68FFFFFFFFFFFFFFFF"
+            )
+            p = int(rfc3526_p_hex, 16)
+            g = 2
+            a_priv = secrets.randbits(256)
+            b_priv = secrets.randbits(256)
+            a_pub = pow(g, a_priv, p)
+            b_pub = pow(g, b_priv, p)
+            alice_secret = pow(b_pub, a_priv, p).to_bytes(256, 'big')
+            bob_secret = pow(a_pub, b_priv, p).to_bytes(256, 'big')
+        else:
+            print(f"Key exchange protocol ({protocol}) not supported. Use 'dh' or 'ecdh'.")
+            return None
+
+        hkdf_info = b'advance-crypto-tool-kex'
+        alice_key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=hkdf_info).derive(alice_secret)
+        bob_key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=hkdf_info).derive(bob_secret)
+        match = (alice_key == bob_key)
+        print(f"{protocol.upper()} Key Exchange Completed:")
+        print(f"  Alice derived key: {alice_key.hex()}")
+        print(f"  Bob derived key:   {bob_key.hex()}")
+        print(f"  Shared keys match: {match}")
+        return {"protocol": protocol, "alice_key": alice_key.hex(), "bob_key": bob_key.hex(), "match": match}
 
 def _read_key_input(prompt):
     first_line = input(prompt).strip()
@@ -1421,8 +1827,8 @@ def main():
                     crypto.image_steganography(img, msg, mode)
                 elif choice == "33":
                     audio = input("Audio path: ")
-                    msg = input("Message: ")
                     mode = input("Mode (hide/extract): ").lower()
+                    msg = input("Message: ") if mode == "hide" else ""
                     crypto.audio_steganography(audio, msg, mode)
                 elif choice == "34":
                     text = input("Text: ")
@@ -1431,8 +1837,8 @@ def main():
                     crypto.text_steganography(text, msg, mode)
                 elif choice == "35":
                     file = input("File path: ")
-                    msg = input("Message: ")
                     mode = input("Mode (hide/extract): ").lower()
+                    msg = input("Message: ") if mode == "hide" else ""
                     crypto.file_format_steganography(file, msg, mode)
                 elif choice == "36":
                     data = input("Enter data for entropy analysis: ")
@@ -1452,13 +1858,28 @@ def main():
                     crypto.frequency_visualization(text)
                 elif choice == "41":
                     op = input("Operation (keygen/encrypt/decrypt): ").lower()
-                    crypto.lattice_based_crypto(op)
+                    data = None
+                    if op == "encrypt":
+                        data = input("Enter plaintext (default: Hello PQ): ") or None
+                    elif op == "decrypt":
+                        data = input("Enter ciphertext JSON (leave blank for last ciphertext): ").strip() or None
+                    crypto.lattice_based_crypto(op, data)
                 elif choice == "42":
                     op = input("Operation (sign/verify): ").lower()
-                    crypto.hash_based_signature(op)
+                    msg = None
+                    if op == "sign":
+                        msg = input("Enter message to sign (default: Hello Lamport): ") or None
+                    elif op == "verify":
+                        msg = input("Enter message to verify (leave blank for last signed message): ") or None
+                    crypto.hash_based_signature(op, msg)
                 elif choice == "43":
                     op = input("Operation (keygen/encrypt/decrypt): ").lower()
-                    crypto.code_based_crypto(op)
+                    data = None
+                    if op == "encrypt":
+                        data = input("Enter plaintext (default: Hello McEliece): ") or None
+                    elif op == "decrypt":
+                        data = input("Enter ciphertext JSON (leave blank for last ciphertext): ").strip() or None
+                    crypto.code_based_crypto(op, data)
                 elif choice == "44":
                     protocol = input("Protocol (kyber): ").lower()
                     crypto.post_quantum_key_exchange(protocol)
