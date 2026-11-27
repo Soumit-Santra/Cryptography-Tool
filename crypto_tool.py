@@ -13,7 +13,7 @@ Last Modified: 2026
 
 import sys
 import subprocess
-import pkg_resources 
+import importlib
 import importlib.metadata
 
 # Check, install, and update required packages
@@ -23,7 +23,8 @@ def check_and_install_packages():
         'cryptography': 'cryptography',  # For modern crypto functions.
         'requests': 'requests',  # For version checking.
         'colorama': 'colorama',  # For colored output.
-        'tqdm': 'tqdm'  # For progress bars.
+        'tqdm': 'tqdm',  # For progress bars.
+        'Pillow': 'PIL'  # For image steganography.
     }
     
     def install_package(package):
@@ -47,19 +48,28 @@ def check_and_install_packages():
     def get_latest_version(package):
         try:
             import requests
-            response = requests.get(f"https://pypi.org/pypi/{package}/json")
+            response = requests.get(f"https://pypi.org/pypi/{package}/json", timeout=5)
             return response.json()['info']['version']
         except:
             return None
+
+    def is_outdated(current, latest):
+        try:
+            from packaging.version import Version
+            return Version(current) < Version(latest)
+        except Exception:
+            def _ver_tuple(v):
+                return tuple(int(''.join(c for c in p if c.isdigit()) or 0) for p in v.split('.'))
+            return _ver_tuple(current) < _ver_tuple(latest)
 
     print("Checking required packages...")
     for package, import_name in required_packages.items():
         try:
             importlib.import_module(import_name)
-            current_version = pkg_resources.get_distribution(package).version
+            current_version = importlib.metadata.version(package)
             latest_version = get_latest_version(package)
             
-            if latest_version and current_version < latest_version:
+            if latest_version and is_outdated(current_version, latest_version):
                 print(f"Updating {package} from {current_version} to {latest_version}")
                 update_package(package)
             else:
@@ -1047,7 +1057,6 @@ def main():
         try:
             print(f"\n{Fore.CYAN}{'='*70}{Style.RESET_ALL}")
             print(f"{Fore.GREEN}              ENCRYPTION & DECRYPTION TOOL{Style.RESET_ALL}")
-            print(f"{Fore.RED}                 Author: SOUMIT SANTRA {Style.RESET_ALL}")
             print(f"{Fore.CYAN}{'='*70}{Style.RESET_ALL}")
             print("\nCLASSIC CIPHERS:")
             print("-"*20)
@@ -1418,6 +1427,5 @@ def main():
             print(f" Fatal error: {e}")
 
 if __name__ == "__main__":
-
     main()
 
