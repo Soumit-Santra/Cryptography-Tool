@@ -59,10 +59,10 @@ This tool is designed to help students, researchers, and security professionals 
 ### 🔐 Modern Cryptography
 - **Fernet** symmetric encryption (AES-based)
 - **RSA** asymmetric encryption and key generation
-- **Elliptic Curve Cryptography (ECC)** (`secp256k1` keygen, sign, verify)
-- **Digital Signatures** (`ECDSA`; `RSA` / `EdDSA` not yet supported)
+- **Elliptic Curve Cryptography (ECC)** (`secp256k1`, `secp256r1`, `secp384r1`, `secp521r1` keygen, sign, verify)
+- **Digital Signatures** (`RSA`, `ECDSA`, `EdDSA`)
 - **HMAC** (Message Authentication Code using SHA-256 / SHA-512)
-- **Password-based Encryption** (`PBKDF2`)
+- **Password-based Encryption** (`PBKDF2`, `Scrypt`, `Argon2`)
 - **Key Exchange Protocol** (DH / ECDH scaffolds)
 
 ### 🔍 Analysis Tools
