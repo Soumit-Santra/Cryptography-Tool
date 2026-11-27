@@ -93,14 +93,17 @@ import binascii
 from Crypto.Cipher import AES, PKCS1_OAEP
 from Crypto.PublicKey import RSA
 from Crypto.Random import get_random_bytes
+from Crypto.Signature import pkcs1_15
+from Crypto.Hash import SHA256
 from cryptography.fernet import Fernet
 from colorama import init, Fore, Style
 from tqdm import tqdm
 import secrets
 import hmac as py_hmac
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa, ec, utils
+from cryptography.hazmat.primitives.asymmetric import padding, rsa, ec, utils, ed25519
 from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
 from cryptography.hazmat.backends import default_backend
 from cryptography.exceptions import InvalidSignature
@@ -120,6 +123,7 @@ class IntermediateCryptoTool:
         self.secure_storage = {}
         self.ecc_private_key = None
         self.ecc_public_key = None
+        self.eddsa_private_key = None
 
     #  CLASSIC CIPHERS 
     # Caesar cipher encryption with extended character set
@@ -138,61 +142,36 @@ class IntermediateCryptoTool:
     def caesar_decrypt(self, text, shift):
         return self.caesar_encrypt(text, -shift)
     
-    # Vigenère cipher encryption (classic polyalphabetic cipher)
-    def vigenere_encrypt(self, text, key):
-        result = ""
-        key = key.upper()
+    def _vigenere_transform(self, text, key, decrypt=False):
+        clean_key = ''.join(c for c in key.upper() if c.isalpha())
+        if not clean_key:
+            raise ValueError("Key must contain at least one alphabetic character.")
+
+        result = []
         key_index = 0
-        
+        sign = -1 if decrypt else 1
+
         for char in text:
             if char.isalpha():
                 is_upper = char.isupper()
-                char = char.upper()
-                
-                key_char = key[key_index % len(key)]
-                
-                char_pos = ord(char) - ord('A')
+                key_char = clean_key[key_index % len(clean_key)]
+                char_pos = ord(char.upper()) - ord('A')
                 key_pos = ord(key_char) - ord('A')
-                encrypted_pos = (char_pos + key_pos) % 26
-                encrypted_char = chr(encrypted_pos + ord('A'))
-                
-                if not is_upper:
-                    encrypted_char = encrypted_char.lower()
-                
-                result += encrypted_char
+                shifted = chr(((char_pos + sign * key_pos) % 26) + ord('A'))
+                result.append(shifted if is_upper else shifted.lower())
                 key_index += 1
             else:
-                result += char
-        
-        return result
+                result.append(char)
+
+        return ''.join(result)
+
+    # Vigenère cipher encryption (classic polyalphabetic cipher)
+    def vigenere_encrypt(self, text, key):
+        return self._vigenere_transform(text, key, decrypt=False)
     
     # Vigenère cipher decryption
     def vigenere_decrypt(self, text, key):
-        result = ""
-        key = key.upper()
-        key_index = 0
-        
-        for char in text:
-            if char.isalpha():
-                is_upper = char.isupper()
-                char = char.upper()
-                
-                key_char = key[key_index % len(key)]
-                
-                char_pos = ord(char) - ord('A')
-                key_pos = ord(key_char) - ord('A')
-                decrypted_pos = (char_pos - key_pos) % 26
-                decrypted_char = chr(decrypted_pos + ord('A'))
-                
-                if not is_upper:
-                    decrypted_char = decrypted_char.lower()
-                
-                result += decrypted_char
-                key_index += 1
-            else:
-                result += char
-        
-        return result
+        return self._vigenere_transform(text, key, decrypt=True)
     
     # Playfair cipher encryption (digraph substitution)
     def playfair_encrypt(self, text, key):
@@ -211,11 +190,13 @@ class IntermediateCryptoTool:
     # Playfair cipher decryption
     def playfair_decrypt(self, text, key):
         matrix = self.create_playfair_matrix(key)
+        clean_text = ''.join(c for c in text.upper().replace('J', 'I') if c.isalpha())
+        if len(clean_text) % 2 == 1:
+            clean_text += 'X'
         
         result = ""
-        for i in range(0, len(text), 2):
-            if i + 1 < len(text):
-                result += self.playfair_decrypt_pair(text[i], text[i+1], matrix)
+        for i in range(0, len(clean_text), 2):
+            result += self.playfair_decrypt_pair(clean_text[i], clean_text[i+1], matrix)
         
         return result
     
@@ -292,7 +273,9 @@ class IntermediateCryptoTool:
     
     # Rail Fence cipher encryption (zigzag transposition)
     def rail_fence_encrypt(self, text, rails):
-        if rails == 1:
+        if rails < 1:
+            raise ValueError("Number of rails must be at least 1.")
+        if rails == 1 or len(text) <= 1:
             return text
         
         fence = [['' for _ in range(len(text))] for _ in range(rails)]
@@ -314,7 +297,9 @@ class IntermediateCryptoTool:
     
     # Rail Fence cipher decryption
     def rail_fence_decrypt(self, text, rails):
-        if rails == 1:
+        if rails < 1:
+            raise ValueError("Number of rails must be at least 1.")
+        if rails == 1 or len(text) <= 1:
             return text
         
         fence = [['' for _ in range(len(text))] for _ in range(rails)]
@@ -715,44 +700,51 @@ class IntermediateCryptoTool:
         # Use chi-squared and entropy as a simple test
         chi2 = self.chi_squared_substitution(ciphertext)
         ent = self.entropy_analysis(ciphertext)
+        if chi2 is None or ent is None:
+            print("Statistical ID: insufficient alphabetic or byte data for full classification.")
+            return {"chi2": chi2, "entropy": ent}
         print(f"Statistical ID: Chi2={chi2:.2f}, Entropy={ent:.2f}")
-        if chi2 is not None and ent is not None:
-            if chi2 < 150 and ent < 4.5:
-                print("Likely classical cipher or English text.")
-            elif ent > 4.5:
-                print("Likely modern cipher or compressed data.")
+        if chi2 < 150 and ent < 4.5:
+            print("Likely classical cipher or English text.")
+        elif ent > 4.5:
+            print("Likely modern cipher or compressed data.")
         return {"chi2": chi2, "entropy": ent}
 
     #  DIGITAL SIGNATURES 
 
-    # Digital signature generation/verification (RSA/ECDSA)
+    # Digital signature generation/verification (RSA/ECDSA/EdDSA)
     def digital_signature(self, message, algo='rsa'):
+        payload = message.encode('utf-8')
         if algo == 'rsa':
             if not self.rsa_key:
                 self.generate_rsa_keypair()
-            private_key = RSA.import_key(self.rsa_key.export_key())
-            signer = PKCS1_OAEP.new(private_key)
-            digest = hashlib.sha256(message.encode()).digest()
-            signature = private_key.sign(digest, '')[0]
-            print(f"Signature (int): {signature}")
-            # Verification
-            public_key = private_key.publickey()
+            digest = SHA256.new(payload)
+            signature = pkcs1_15.new(self.rsa_key).sign(digest)
+            print(f"RSA signature (hex): {signature.hex()}")
             try:
-                verified = public_key.verify(digest, (signature,))
-                print("Signature verified:", verified)
-            except Exception as e:
-                print("Verification failed:", e)
+                pkcs1_15.new(self.rsa_key.publickey()).verify(digest, signature)
+                print("Signature verified: True")
+            except (ValueError, TypeError) as e:
+                print("Signature verified: False", e)
             return signature
         elif algo == 'ecdsa':
             if not self.ecc_private_key:
                 self.elliptic_curve_crypto('keygen')
-            private_key = self.ecc_private_key
-            signature = private_key.sign(message.encode(), ec.ECDSA(hashes.SHA256()))
+            signature = self.ecc_private_key.sign(payload, ec.ECDSA(hashes.SHA256()))
             print(f"ECDSA signature: {binascii.hexlify(signature).decode()}")
-            # Verification
-            public_key = self.ecc_public_key
             try:
-                public_key.verify(signature, message.encode(), ec.ECDSA(hashes.SHA256()))
+                self.ecc_public_key.verify(signature, payload, ec.ECDSA(hashes.SHA256()))
+                print("Signature verified: True")
+            except InvalidSignature:
+                print("Signature verified: False")
+            return signature
+        elif algo == 'eddsa':
+            if not self.eddsa_private_key:
+                self.eddsa_private_key = ed25519.Ed25519PrivateKey.generate()
+            signature = self.eddsa_private_key.sign(payload)
+            print(f"EdDSA (Ed25519) signature (hex): {signature.hex()}")
+            try:
+                self.eddsa_private_key.public_key().verify(signature, payload)
                 print("Signature verified: True")
             except InvalidSignature:
                 print("Signature verified: False")
@@ -773,10 +765,10 @@ class IntermediateCryptoTool:
         return mac
 
     #  PASSWORD-BASED ENCRYPTION 
-    # Password-based encryption using PBKDF2 (key derivation)
+    # Password-based encryption using PBKDF2, Scrypt, or Argon2id
     def password_based_encryption(self, password, data, algo='pbkdf2'):
+        salt = secrets.token_bytes(16)
         if algo == 'pbkdf2':
-            salt = secrets.token_bytes(16)
             kdf = PBKDF2HMAC(
                 algorithm=hashes.SHA256(),
                 length=32,
@@ -784,21 +776,56 @@ class IntermediateCryptoTool:
                 iterations=100_000,
                 backend=default_backend()
             )
-            key = kdf.derive(password.encode())
-            f = Fernet(base64.urlsafe_b64encode(key))
-            encrypted = f.encrypt(data.encode())
-            print(f"Salt (hex): {salt.hex()}")
-            print(f"Encrypted: {encrypted.decode()}")
-            return {"salt": salt.hex(), "encrypted": encrypted.decode()}
+        elif algo == 'scrypt':
+            kdf = Scrypt(
+                salt=salt,
+                length=32,
+                n=2**14,
+                r=8,
+                p=1,
+            )
+        elif algo == 'argon2':
+            try:
+                from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
+            except ImportError:
+                print("Argon2 requires cryptography >= 43.0.0.")
+                return None
+            kdf = Argon2id(
+                salt=salt,
+                length=32,
+                iterations=2,
+                lanes=4,
+                memory_cost=65536,
+            )
         else:
             print(f"Password-based encryption ({algo}) not implemented.")
             return None
 
+        key = kdf.derive(password.encode('utf-8'))
+        encrypted = Fernet(base64.urlsafe_b64encode(key)).encrypt(data.encode('utf-8'))
+        print(f"Salt (hex): {salt.hex()}")
+        print(f"Encrypted ({algo}): {encrypted.decode()}")
+        return {"algo": algo, "salt": salt.hex(), "encrypted": encrypted.decode()}
+
     #  ECC (Elliptic Curve Cryptography) 
     # ECC key generation, sign, and verify using cryptography library
     def elliptic_curve_crypto(self, operation='keygen', curve='secp256k1'):
+        supported_curves = {
+            '': ec.SECP256K1,
+            'secp256k1': ec.SECP256K1,
+            'secp256r1': ec.SECP256R1,
+            'p256': ec.SECP256R1,
+            'secp384r1': ec.SECP384R1,
+            'p384': ec.SECP384R1,
+            'secp521r1': ec.SECP521R1,
+            'p521': ec.SECP521R1,
+        }
         if operation == 'keygen':
-            self.ecc_private_key = ec.generate_private_key(ec.SECP256K1(), default_backend())
+            curve_cls = supported_curves.get((curve or '').lower())
+            if not curve_cls:
+                print(f"Unsupported ECC curve ({curve}). Supported: secp256k1, secp256r1, secp384r1, secp521r1.")
+                return None
+            self.ecc_private_key = ec.generate_private_key(curve_cls(), default_backend())
             self.ecc_public_key = self.ecc_private_key.public_key()
             priv_bytes = self.ecc_private_key.private_bytes(
                 encoding=serialization.Encoding.PEM,
@@ -823,11 +850,13 @@ class IntermediateCryptoTool:
                 print("No ECC public key. Generate first.")
                 return None
             msg = input("Enter message to verify: ")
-            sig_hex = input("Enter signature (hex): ")
-            signature = binascii.unhexlify(sig_hex)
+            sig_hex = input("Enter signature (hex): ").strip()
             try:
+                signature = binascii.unhexlify(sig_hex)
                 self.ecc_public_key.verify(signature, msg.encode(), ec.ECDSA(hashes.SHA256()))
                 print("Signature verified: True")
+            except (binascii.Error, ValueError) as e:
+                print(f"Invalid signature hex format: {e}")
             except InvalidSignature:
                 print("Signature verified: False")
         else:
@@ -835,18 +864,32 @@ class IntermediateCryptoTool:
             return None
 
     #  STEGANOGRAPHY 
+    def _encode_bits_utf8(self, message):
+        return ''.join(format(b, '08b') for b in (message.encode('utf-8') + b'\x00'))
+
+    def _decode_bits_utf8(self, bits):
+        raw = bytearray()
+        for i in range(0, len(bits), 8):
+            byte = bits[i:i+8]
+            if len(byte) < 8:
+                break
+            val = int(byte, 2)
+            if val == 0:
+                break
+            raw.append(val)
+        return raw.decode('utf-8', errors='replace')
+
     # Image steganography using LSB (hide/extract message in image)
-    def image_steganography(self, image_path, message, mode='hide'):
+    def image_steganography(self, image_path, message='', mode='hide'):
         if mode == 'hide':
-            img = Image.open(image_path)
-            img = img.convert('RGB')
-            data = message + chr(0)
-            bits = ''.join([format(ord(c), '08b') for c in data])
+            img = Image.open(image_path).convert('RGB')
+            bits = self._encode_bits_utf8(message)
             pixels = list(img.getdata())
+            if len(bits) > len(pixels) * 3:
+                raise ValueError("Message too large for this image.")
             new_pixels = []
             bit_idx = 0
-            for pixel in pixels:
-                r, g, b = pixel
+            for r, g, b in pixels:
                 if bit_idx < len(bits):
                     r = (r & ~1) | int(bits[bit_idx])
                     bit_idx += 1
@@ -863,23 +906,9 @@ class IntermediateCryptoTool:
             print(f"Message hidden in {out_path}")
             return out_path
         elif mode == 'extract':
-            img = Image.open(image_path)
-            img = img.convert('RGB')
-            pixels = list(img.getdata())
-            bits = ""
-            for pixel in pixels:
-                for color in pixel:
-                    bits += str(color & 1)
-            chars = []
-            for i in range(0, len(bits), 8):
-                byte = bits[i:i+8]
-                if len(byte) < 8:
-                    break
-                c = chr(int(byte, 2))
-                if c == chr(0):
-                    break
-                chars.append(c)
-            msg = ''.join(chars)
+            img = Image.open(image_path).convert('RGB')
+            bits = ''.join(str(color & 1) for pixel in img.getdata() for color in pixel)
+            msg = self._decode_bits_utf8(bits)
             print(f"Extracted message: {msg}")
             return msg
         else:
@@ -891,36 +920,27 @@ class IntermediateCryptoTool:
         print(f"Audio steganography ({mode}) not yet implemented.")
         return None
 
-    # Text steganography using whitespace (hide/extract message in text)
-    def text_steganography(self, text, message, mode='hide'):
+    # Text steganography using zero-width Unicode characters (hide/extract message in text)
+    def text_steganography(self, text, message='', mode='hide'):
+        zw_zero, zw_one = '\u200b', '\u200c'
         if mode == 'hide':
-            bits = ''.join(format(ord(c), '08b') for c in message + chr(0))
-            stego = ""
+            bits = self._encode_bits_utf8(message)
+            encoded_chars = [zw_zero if bit == '0' else zw_one for bit in bits]
+            stego = []
             idx = 0
             for char in text:
-                stego += char
-                if idx < len(bits):
-                    stego += ' ' if bits[idx] == '0' else '\t'
+                stego.append(char)
+                if idx < len(encoded_chars):
+                    stego.append(encoded_chars[idx])
                     idx += 1
-            print(f"Stego text:\n{stego}")
-            return stego
+            if idx < len(encoded_chars):
+                stego.extend(encoded_chars[idx:])
+            result = ''.join(stego)
+            print(f"Stego text:\n{result}")
+            return result
         elif mode == 'extract':
-            bits = ""
-            for i in range(len(text)):
-                if text[i] == ' ':
-                    bits += '0'
-                elif text[i] == '\t':
-                    bits += '1'
-            chars = []
-            for i in range(0, len(bits), 8):
-                byte = bits[i:i+8]
-                if len(byte) < 8:
-                    break
-                c = chr(int(byte, 2))
-                if c == chr(0):
-                    break
-                chars.append(c)
-            msg = ''.join(chars)
+            bits = ''.join('0' if ch == zw_zero else '1' for ch in text if ch in (zw_zero, zw_one))
+            msg = self._decode_bits_utf8(bits)
             print(f"Extracted message: {msg}")
             return msg
         else:
@@ -1063,6 +1083,23 @@ class IntermediateCryptoTool:
     def key_exchange(self, protocol='ecdh'):
         print(f"Key exchange protocol ({protocol}) not yet implemented (scaffold).")
         return None
+
+def _read_key_input(prompt):
+    first_line = input(prompt).strip()
+    if not first_line:
+        return None
+    if os.path.isfile(first_line):
+        with open(first_line, "r", encoding="utf-8") as f:
+            return f.read()
+    if first_line.startswith("-----BEGIN"):
+        lines = [first_line]
+        while True:
+            line = input()
+            lines.append(line)
+            if line.strip().startswith("-----END"):
+                break
+        return "\n".join(lines)
+    return first_line
 
 def main():
     crypto = IntermediateCryptoTool()
@@ -1313,17 +1350,17 @@ def main():
                     op = input("Encrypt or Decrypt? (e/d): ").lower()
                     if op == "e":
                         text = input("Enter text for RSA encryption: ")
-                        public_key = input("Enter public key (leave blank for default key): ")
+                        public_key = _read_key_input("Enter public key or PEM file path (leave blank for default key): ")
                         try:
-                            result = crypto.rsa_encrypt(text, public_key if public_key else None)
+                            result = crypto.rsa_encrypt(text, public_key)
                             print(f" RSA encrypted: {result}")
                         except Exception as e:
                             print(f" Error: {e}")
                     elif op == "d":
                         text = input("Enter RSA encrypted hex string: ")
-                        private_key = input("Enter private key (leave blank for default key): ")
+                        private_key = _read_key_input("Enter private key or PEM file path (leave blank for default key): ")
                         try:
-                            result = crypto.rsa_decrypt(text, private_key if private_key else None)
+                            result = crypto.rsa_decrypt(text, private_key)
                             print(f" RSA decrypted: {result}")
                         except Exception as e:
                             print(f" Error: {e}")
@@ -1375,12 +1412,12 @@ def main():
                     crypto.password_based_encryption(password, data, algo)
                 elif choice == "31":
                     op = input("Operation (keygen/sign/verify): ").lower()
-                    curve = input("Curve (secp256k1): ").lower()
-                    crypto.elliptic_curve_crypto(op, curve)
+                    curve = input("Curve (secp256k1/secp256r1/secp384r1/secp521r1) [default: secp256k1]: ").lower() if op == "keygen" else "secp256k1"
+                    crypto.elliptic_curve_crypto(op, curve or "secp256k1")
                 elif choice == "32":
                     img = input("Image path: ")
-                    msg = input("Message: ")
                     mode = input("Mode (hide/extract): ").lower()
+                    msg = input("Message: ") if mode == "hide" else ""
                     crypto.image_steganography(img, msg, mode)
                 elif choice == "33":
                     audio = input("Audio path: ")
@@ -1389,8 +1426,8 @@ def main():
                     crypto.audio_steganography(audio, msg, mode)
                 elif choice == "34":
                     text = input("Text: ")
-                    msg = input("Message: ")
                     mode = input("Mode (hide/extract): ").lower()
+                    msg = input("Message: ") if mode == "hide" else ""
                     crypto.text_steganography(text, msg, mode)
                 elif choice == "35":
                     file = input("File path: ")
