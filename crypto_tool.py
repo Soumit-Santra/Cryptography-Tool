@@ -1049,6 +1049,21 @@ class IntermediateCryptoTool:
         print(f"Differential cryptanalysis for {cipher_type} not yet implemented (scaffold).")
         return None
 
+    # Dictionary attack scaffold (modern encryption)
+    def dictionary_attack(self, ciphertext, attack_type='fernet'):
+        print(f"Dictionary attack for {attack_type} not yet implemented (scaffold).")
+        return None
+
+    # Side-channel simulation scaffold
+    def side_channel_simulation(self, cipher_type='aes'):
+        print(f"Side-channel simulation for {cipher_type} not yet implemented (scaffold).")
+        return None
+
+    # Key exchange protocol scaffold (DH/ECDH)
+    def key_exchange(self, protocol='ecdh'):
+        print(f"Key exchange protocol ({protocol}) not yet implemented (scaffold).")
+        return None
+
 def main():
     crypto = IntermediateCryptoTool()
     
