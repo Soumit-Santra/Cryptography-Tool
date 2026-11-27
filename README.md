@@ -1,12 +1,12 @@
 # 🔐 Cryptography Tool
 
-![Python](https://img.shields.io/badge/Python-3.x-blue?logo=python)
+![Python](https://img.shields.io/badge/Python-3.8%2B-blue?logo=python)
 ![Platform](https://img.shields.io/badge/Platform-Cross--Platform-green)
 ![Education](https://img.shields.io/badge/Purpose-Educational%20Only-orange)
 ![Security](https://img.shields.io/badge/Security-Research%20Only-red)
 
 **Created by Soumit Santra — Educational Cryptography & Cryptanalysis Tool**  
-© 2026 [Soumit Santra]. All rights reserved.
+© 2026 Soumit Santra. All rights reserved.
 
 ---
 
@@ -18,7 +18,7 @@
 > - **OBTAIN EXPLICIT PERMISSION** before testing on any systems you don't own
 > - **CRYPTANALYSIS TOOLS** are for learning purposes and authorized security research only
 > - **THE AUTHOR IS NOT RESPONSIBLE** for misuse, damages, or illegal activities
-> - **SOME TECHNIQUES** may be illegal in your jurisdiction - check local laws
+> - **SOME TECHNIQUES** may be illegal in your jurisdiction — check local laws
 
 **Ethical Use Only:**
 - Educational learning and understanding cryptographic concepts
@@ -58,11 +58,12 @@ This tool is designed to help students, researchers, and security professionals 
 
 ### 🔐 Modern Cryptography
 - **Fernet** symmetric encryption (AES-based)
-- **RSA** asymmetric encryption
-- **Elliptic Curve Cryptography (ECC)**
-- **Digital Signatures** (RSA/ECDSA)
-- **HMAC** (Message Authentication Code)
-- **Password-based Encryption** (PBKDF2)
+- **RSA** asymmetric encryption and key generation
+- **Elliptic Curve Cryptography (ECC)** (`secp256k1` keygen, sign, verify)
+- **Digital Signatures** (`ECDSA`; `RSA` / `EdDSA` not yet supported)
+- **HMAC** (Message Authentication Code using SHA-256 / SHA-512)
+- **Password-based Encryption** (`PBKDF2`)
+- **Key Exchange Protocol** (DH / ECDH scaffolds)
 
 ### 🔍 Analysis Tools
 - **Frequency Analysis** with visualization
@@ -71,6 +72,7 @@ This tool is designed to help students, researchers, and security professionals 
 - **Entropy Analysis** for randomness testing
 - **N-gram Analysis** for pattern recognition
 - **Index of Coincidence** calculations
+- **Text Statistics**
 
 ### 🛠️ Cryptanalysis (Educational)
 - **Caesar Brute Force** with language scoring
@@ -78,6 +80,7 @@ This tool is designed to help students, researchers, and security professionals 
 - **Kasiski Examination** for repeated sequences
 - **Statistical Cipher Identification**
 - **Markov Chain Analysis**
+- **Dictionary Attack, Side-channel Simulation & Differential Cryptanalysis** (scaffolds)
 
 ### 🕵️ Steganography
 - **Image Steganography** (LSB method)
@@ -85,18 +88,18 @@ This tool is designed to help students, researchers, and security professionals 
 - Audio and file format steganography (scaffolds)
 
 ### 🛡️ Advanced Features
-- **Hash Functions** (MD5, SHA family)
+- **Hash Functions** (MD5, SHA-1, SHA-224, SHA-256, SHA-384, SHA-512)
 - **Key Generation** utilities
 - **Secure Key Storage** in memory
-- **Quantum-resistant** algorithm scaffolds
-- **Timing Attack** simulation
+- **Quantum-resistant** algorithm scaffolds (NTRU, XMSS, McEliece, Kyber)
+- **Timing Attack** measurement helper
 
 ---
 
 ## 🛠️ Requirements
 
-- Python **3.7+**
-- pip (Python package manager)
+- Python **3.8+**
+- `pip` (Python package manager)
 
 ### 📦 Dependencies (`requirements.txt`)
 
@@ -109,16 +112,16 @@ tqdm
 Pillow
 ```
 
-| Package | Version | Purpose |
-|---|---|---|
-| `pycryptodome` | ≥ 3.20.0 | AES, RSA, PKCS1_OAEP ciphers |
-| `cryptography` | ≥ 42.0.0 | Fernet, PBKDF2, ECC, ECDSA |
-| `requests` | ≥ 2.31.0 | PyPI version checking at startup |
-| `colorama` | ≥ 0.4.6 | Colored terminal output |
-| `tqdm` | ≥ 4.66.0 | Progress bars |
-| `Pillow` | ≥ 10.0.0 | Image steganography (PIL) |
+| Package | Purpose |
+|---|---|
+| `pycryptodome` | AES, RSA, PKCS1_OAEP ciphers |
+| `cryptography` | Fernet, PBKDF2, ECC, ECDSA |
+| `requests` | PyPI version checking at startup |
+| `colorama` | Colored terminal output |
+| `tqdm` | Progress bars |
+| `Pillow` | Image steganography (`PIL`) |
 
-> **Note:** The script also auto-installs and auto-updates all dependencies on first run — no manual setup needed if you prefer that.
+> **Note:** `main.py` automatically checks, installs, and updates these dependencies on startup using `importlib.metadata` and `pip`.
 
 ---
 
@@ -129,7 +132,7 @@ Pillow
 Just run the script — it will automatically detect, install, and update all required packages:
 
 ```bash
-python crypto_tool.py
+python main.py
 ```
 
 ---
@@ -154,7 +157,7 @@ source venv/bin/activate
 pip install -r requirements.txt
 
 # 4. Run the tool
-python crypto_tool.py
+python main.py
 ```
 
 ---
@@ -172,7 +175,7 @@ pip install -r requirements.txt --upgrade
 ### 🪟 Windows
 
 ```bash
-python crypto_tool.py
+python main.py
 ```
 
 Dependencies install automatically on first run.
@@ -180,7 +183,7 @@ Dependencies install automatically on first run.
 ### 🍎 macOS / 🐧 Linux
 
 ```bash
-python3 crypto_tool.py
+python3 main.py
 ```
 
 If you encounter permission issues:
@@ -194,13 +197,13 @@ pip install -r requirements.txt --user
 
 ### Interactive Menu System
 
-Run the script and choose from 44+ different cryptographic operations:
+Run `main.py` and choose from 44 cryptographic operations (options `1`–`44`, `45` to exit):
 
-```
+```text
 CLASSIC CIPHERS:
-1. Caesar Cipher (Enhanced)
-2. Vigenère Cipher
-3. Playfair Cipher
+1.  Caesar Cipher (Enhanced)
+2.  Vigenère Cipher
+3.  Playfair Cipher
 [...]
 
 MODERN ENCRYPTION:
@@ -217,24 +220,24 @@ ANALYSIS TOOLS:
 ### Example Usage
 
 **Encrypt with Caesar Cipher:**
-```
-Choose option: 1
+```text
+Enter your choice (1-45): 1
 Encrypt or Decrypt? (e/d): e
 Enter text: Hello World
 Enter shift value: 3
-Encrypted: Khoor Zruog
+ Encrypted: Khoor Zruog
 ```
 
 **Frequency Analysis:**
-```
-Choose option: 12
+```text
+Enter your choice (1-45): 12
 Enter text for frequency analysis: HELLO WORLD
 [Displays frequency histogram]
 ```
 
 **RSA Key Generation:**
-```
-Choose option: 21
+```text
+Enter your choice (1-45): 21
 Enter key size (default 2048): 2048
 [Generates and displays RSA key pair]
 ```
@@ -301,7 +304,7 @@ This tool helps users understand:
 - **Keys are stored in memory only** during execution
 - **No persistent key storage** by default
 - **Educational implementations** may not be production-ready
-- **Some algorithms are deprecated** (MD5, etc.) - included for learning only
+- **Some algorithms are deprecated** (MD5, SHA-1, etc.) — included for learning only
 - **Use production libraries** for real applications
 
 ---
@@ -318,7 +321,7 @@ If you discover vulnerabilities in the educational implementations:
 
 ## 🤝 Contributing
 
-Contributions welcome for:
+Contributions are welcome for:
 - Educational improvements
 - Additional cipher implementations
 - Better documentation
@@ -332,9 +335,9 @@ Please ensure all contributions maintain the educational focus and ethical guide
 ## 📚 Further Reading
 
 **Recommended Resources:**
-- "Applied Cryptography" by Bruce Schneier
-- "Cryptography Engineering" by Ferguson, Schneier, and Kohno
-- "The Code Book" by Simon Singh
+- *Applied Cryptography* by Bruce Schneier
+- *Cryptography Engineering* by Ferguson, Schneier, and Kohno
+- *The Code Book* by Simon Singh
 - NIST Cryptographic Standards
 - Academic cryptography courses
 
